@@ -1,242 +1,144 @@
-# Proxy Stack for the iMac G3
+# vintage-proxies
 
 [![Build cryanc](https://github.com/tommiec/vintage-proxies/actions/workflows/build-cryanc.yml/badge.svg)](https://github.com/tommiec/vintage-proxies/actions/workflows/build-cryanc.yml)
 
-Docker Compose stack providing legacy web access for the iMac G3.
+Three web proxies in one Docker Compose stack, so a vintage Mac can still browse
+the modern web. Built for an iMac G3 running Mac OS X Tiger.
 
-- **[Macproxy](https://github.com/rdmark/macproxy_classic)** — primary choice on Tiger/Aquafox; fast, plain HTML, upstream certificate
-  validation.
-- **[WebOne](https://github.com/atauenis/webone)** — fallback when you want more layout/images; richer but slower.
-- **[Crypto Ancienne (`carl`)](https://github.com/classilla/cryanc)** — only for OS 9/Classilla special cases; no certificate
-  validation.
-No sensitive logins or banking through this machine. Macproxy/WebOne validate upstream
-certificates, but between the iMac and the NAS the traffic is local proxy traffic. `carl`
-is opportunistic compatibility, not a secure TLS solution.
+![Aquafox on the iMac G3 loading Wikipedia via Macproxy](assets/screenshot.jpg)
 
-## Screenshots
+The proxies have no authentication: keep them on your LAN. Do not use a vintage
+machine for banking or other sensitive logins.
 
-![Aquafox on the iMac G3 loading the Wikipedia iMac G3 article via Macproxy](assets/screenshot.jpg)
+## The three proxies
 
-## Choice
+### [Macproxy Classic](https://github.com/rdmark/macproxy_classic), port `5003`: simplifies
 
-Finding on the G3: pages load faster with Macproxy than with WebOne. Hence this order.
+Fetches the page and rewrites it into plain HTML: removes scripts and
+stylesheets, shrinks images to JPEGs of at most 512x342, and turns every
+`https://` link into `http://`. Built-in extensions give simple versions of
+Wikipedia, Reddit, the Wayback Machine and a few other sites. The vintage
+browser only ever speaks plain HTTP.
 
-**Macproxy, WebOne, and carl are HTTP proxies** — you configure them once in the OS or browser
-proxy settings and then browse normally with the browser's own address bar. The proxy works
-invisibly in the background.
+- **Setup:** only the proxy setting.
+- **Watch out:** Macproxy does not accept HTTPS from the browser, so an
+  `https://` address you type yourself fails. Towards the website it requests
+  the `http://` page first and follows the site's redirect to HTTPS: that first
+  request, form data included, travels unencrypted.
 
-The table below combines the recommended use, the port, and how to point the
-browser at it:
+### [WebOne](https://github.com/atauenis/webone), port `8091`: translates
 
-| Use | Service | Port | How to point the browser |
-| --- | --- | --- | --- |
-| Daily browsing (Safari) | Macproxy | `5003` | HTTP proxy in the OS X network settings |
-| More layout/images (Aquafox) | WebOne | `8091` | HTTP proxy in Aquafox's own settings |
-| OS 9 / Classilla | `carl` | `8767` | HTTP proxy; no certificate validation; not for Tiger |
+Keeps the page largely intact and converts only what the old browser cannot
+handle, such as modern image formats and character sets. For HTTPS it sits in
+the middle: the browser's encrypted connection ends at WebOne, which opens its
+own modern TLS connection to the website.
 
-Current deployment target: Synology DS920+ running Docker / Portainer. Other Linux
-Docker hosts should work, but may need adjustments for ports, capabilities, and
-persistent volume paths.
+- **Setup:** import WebOne's certificate authority once in every browser:
+  `http://<host-IP>:8091/WebOneCA.crt`. Aquafox has its own certificate
+  manager; Safari uses the system keychain.
+- **Watch out:** this is a deliberate man-in-the-middle. WebOne sees all HTTPS
+  traffic in plain text, and whoever obtains its CA key can impersonate any
+  website to your vintage machine. Pages are heavier and slower than through
+  Macproxy.
+- **Keep the CA:** WebOne stores it in `/etc/webone` inside the container, so
+  recreating the container (any image update) creates a new CA that every
+  browser must import again. To keep it, copy it out once, make the key
+  readable for the container user, and mount both files back read-only:
 
-## Ports
+  ```sh
+  mkdir webone
+  docker cp webone:/etc/webone/ssl.crt webone/ssl.crt
+  docker cp webone:/etc/webone/ssl.key webone/ssl.key
+  sudo chown "$(docker exec webone id -u)" webone/ssl.key
+  ```
 
-| Service | Current host port | Internal |
-|--------|-----------------------|--------|
-| Macproxy | `5003` | `5001` |
-| WebOne   | `8091` | `8080` |
-| carl     | `8767` | `8765` |
+  ```yaml
+      volumes:
+        - ./webone/ssl.crt:/etc/webone/ssl.crt:ro
+        - ./webone/ssl.key:/etc/webone/ssl.key:ro
+  ```
 
-Host ports are configurable via `.env`.
+### [Crypto Ancienne (`carl`)](https://github.com/classilla/cryanc), port `8767`: TLS for Mac OS 9
 
-## DNS
+Handles the TLS to the website for browsers that cannot, such as Classilla on
+Mac OS 9. It expects a plain proxy request with a full URL and does not support
+`CONNECT`, so modern browsers cannot use it.
 
-Use the network gateway/resolver supplied by DHCP. Browser proxy selection is
-independent of DNS. DNS for requests fetched by a proxy is normally resolved
-on the proxy host; check host/container resolvers separately. AdGuard retirement
-requires migrating existing clients before deploying the revised stack.
+- **Setup:** HTTP proxy in Classilla.
+- **Watch out:** no certificate validation at all, so carl cannot tell a real
+  website from a fake one.
 
-## Requirements
+## Why HTTP via Macproxy and HTTPS via WebOne
 
-- **Docker with Compose v2** — use `docker compose` (plugin), not the legacy `docker-compose` wrapper.
-- **Linux Docker host** with images compatible with its CPU architecture.
+Each proxy covers the other's gap. Macproxy is fast and needs no certificate,
+but cannot take HTTPS; WebOne can, but is slower and needs its CA installed.
 
-## Usage
+Macproxy rewrites links to `http://` and follows redirects itself, so most
+browsing stays on Macproxy. WebOne gets the HTTPS requests the browser makes on
+its own: typed or bookmarked `https://` addresses and, in browsers with HSTS
+such as Aquafox, sites the browser upgrades to HTTPS by itself. Safari on Tiger
+predates HSTS.
 
-1. Copy `.env.example` to `.env` and set at least `PROXY_HOSTNAME` to the IP
-   or hostname of the machine running this stack.
-2. Start the stack:
-   ```sh
-   docker compose up -d --build
-   ```
-   `carl` is compiled from source on first start; allow a few minutes
-   for the build.
-3. Configure the browser's proxy to the host IP and the relevant port (see [Ports](#ports)).
+## Run
 
-## Portainer CE
-
-Portainer CE cannot use the local `build:` flow for `cryanc/carl`,
-so the Portainer stack uses the GitHub Actions images instead:
-
-```text
-ghcr.io/tommiec/cryanc-carl:latest
-```
-
-See [deploy/](deploy/) for a portable pre-built-images stack and `.env` template.
-For this NAS, the deployment source of truth is
-[`portainer-stacks/stacks/vintage-proxies/compose.yaml`](../portainer-stacks/stacks/vintage-proxies/compose.yaml);
-`deploy/compose.yaml` remains the portable/manual alternative. The deployment
-journal lives with that NAS GitOps stack.
-
-## Forking
-
-To publish your own images after forking:
-
-1. Push a change to `cryanc/` - GitHub Actions builds and publishes
-   `ghcr.io/<your-username>/cryanc-carl:latest`.
-2. Go to **your GitHub profile → Packages**, open each package, and set it to **Public**.
-   GHCR packages default to private; the NAS cannot pull them without authentication.
-3. Update the cryanc image name in `deploy/compose.yaml` to match your username.
-
-## Browser Configuration on the iMac
-
-This section gives the step-by-step proxy settings for **Macproxy and WebOne**; see
-[Choice](#choice) for which service to use when.
-
-Do not browse to the proxy URL itself. WebOne will show a "looped connection" page if you
-do — that just means it is reachable.
-
-Replace `<NAS-IP>` in the steps below with the IP address or hostname of the machine
-running this stack (e.g. `192.168.1.10`).
-
-### Aquafox on Tiger
-
-1. Open Aquafox → Preferences → Advanced → Network → Settings.
-2. Choose **Manual proxy configuration**.
-3. Set **HTTP Proxy** to `<NAS-IP>`, port `5003`.
-4. Set **SSL Proxy** also to `<NAS-IP>`, port `5003`, or use the option
-   "Use this proxy server for all protocols" if it is visible in your build.
-5. Under **No Proxy for**, set at least `localhost, 127.0.0.1, <NAS-IP>`.
-6. Test with `http://frogfind.com/` or `https://example.com/`.
-
-Use WebOne as a fallback by temporarily setting the same fields to port `8091`. Do not
-use `carl` in Aquafox.
-
-### Safari / System Proxy on Tiger
-
-Safari uses the OS X network settings:
-
-1. System Preferences → Network → active interface (Ethernet) → **Proxies** tab.
-2. Check **Web Proxy (HTTP)** and set server `<NAS-IP>`, port `5003` for Macproxy,
-   or `8091` for WebOne.
-3. Check **Secure Web Proxy (HTTPS)** too with the same server and port.
-4. Under bypass/exceptions, set at least `<NAS-IP>`.
-5. Save/apply and surf to a normal site, not to the proxy itself.
-
-For Safari use the same port choice: Macproxy `5003`, WebOne `8091`. Do not use `carl`
-for Safari/Aquafox.
-
-## Alternatives and Candidates for Later
-
-Not part of the current stack, but documented for later evaluation.
-
-- **retro-proxy** (<https://github.com/DrKylstein/retro-proxy>) — an HTTPS→HTTP
-  transcoding proxy in Node.js, with conversion/compression options and an `allowed.txt`
-  to skip transcoding per site. Functionally in the same category as Macproxy/WebOne, but
-  a Node/Yarn build rather than a ready-made Docker image, so it would need its own
-  container and a G3 test before adoption. BSD-3-Clause.
-
-## carl / cryanc — protocol notes
-
-Carl is **not** a standard HTTP CONNECT proxy. It uses a socat/inetd model:
-each incoming TCP connection forks a `carl` process that reads a raw HTTP
-request from stdin and writes the response to stdout. Carl handles the TLS
-negotiation to the upstream server on behalf of the client.
-
-This means:
-
-- **Classilla / OS 9**: sends a full `GET http://example.com/ HTTP/1.0` to the
-  proxy — exactly what carl expects. TLS is transparent to the browser.
-- **Modern browsers** (Safari, Firefox, curl with HTTPS): send `CONNECT
-  example.com:443 HTTP/1.1` — carl does not understand CONNECT and exits with
-  status 1. Socat logs `child exited with status 1`. **This is expected.**
-
-### Verifying carl from a modern machine
-
-Check the port is open:
+Needs Docker with Compose v2 on a Linux host. Tested on a Synology DS920+ (x86_64).
 
 ```sh
-nc -z <NAS-IP> 8767 && echo "open"
-```
-
-Test plain HTTP (not HTTPS) through carl:
-
-```sh
-curl --proxy http://<NAS-IP>:8767 http://neverssl.com/
-```
-
-HTTPS through carl cannot be tested from a modern client — that requires a
-browser like Classilla that does not use CONNECT.
-
-## Notes
-
-- Use `carl` only for OS 9/Classilla; modern browsers must use Macproxy or WebOne.
-- Do not bind these proxies unprotected to the internet; they have no authentication.
-  Keep them on your LAN.
-
-## Update Model
-
-This repository defines how the stack is built and which images it uses. It does
-not run an updater by itself. In production, a deployment layer such as Watchtower,
-Portainer, a scheduled `docker compose pull`, or another GitOps runner decides when
-to pull newer images and restart containers.
-
-| Component | Image source | Update source | Notes |
-|-----------|--------------|---------------|-------|
-| WebOne | `u306060/webone:latest` | Upstream Docker image | Image packaging follows the WebOne Docker image maintainer; config format can change between versions. |
-| Macproxy Classic | `rdmark/macproxy:latest` | Upstream Docker image | Pull the upstream image to update. |
-| `cryanc/carl` | `ghcr.io/tommiec/cryanc-carl:latest` in deploy mode; local build in root compose | This repository's GitHub Actions | Rebuilt only when `cryanc/**` or its workflow changes. |
-
-With plain Docker Compose, update registry-backed images with:
-
-```sh
-docker compose pull
+cp .env.example .env   # set PROXY_HOSTNAME to this host's LAN IP
 docker compose up -d
 ```
 
-For the root development compose, `cryanc/carl` is a local build. Use
-`docker compose up -d --build` after changing their Dockerfiles.
+To change a host port, edit the left side of its mapping in `compose.yaml`.
 
-For the pre-built deploy compose, `cryanc/carl` updates only after
-GitHub Actions publishes new GHCR images:
+## Configure the browser
 
-**`cryanc/carl`:**
+| Browser setting | Value |
+| --- | --- |
+| HTTP proxy | `<host-IP>:5003` (Macproxy) |
+| HTTPS / SSL proxy | `<host-IP>:8091` (WebOne) |
+| No proxy for | `<host-IP>` |
 
-1. Edit `cryanc/Dockerfile` (or bump `CRYANC_REF` to pin a specific upstream commit/tag).
-2. Push to `main` — GitHub Actions rebuilds and publishes the image.
-3. Pull the new image and restart: `docker compose pull cryanc && docker compose up -d cryanc`.
-4. Test at least `https://example.com/` and the OS 9/Classilla case `carl` is meant for.
-   Confirm working only after a short G3 test, not just because the container starts.
+- **Safari (Tiger):** System Preferences > Network > Ethernet > Proxies:
+  Web Proxy (HTTP) and Secure Web Proxy (HTTPS).
+- **Aquafox (Tiger):** Preferences > Advanced > Network > Settings > Manual
+  proxy configuration: HTTP Proxy and SSL Proxy.
+- **Classilla (OS 9):** HTTP proxy `<host-IP>:8767` (carl) instead.
 
-The `cryanc` container runs as a non-root user, with `no-new-privileges`, without extra
-Linux capabilities, and with a simple TCP healthcheck on the internal `CARL_PORT`.
+Then import the WebOne certificate (see above) and browse normally; do not open
+the proxy address itself. Test with `http://frogfind.com/` and a typed
+`https://example.com/`. If a page looks broken through Macproxy, temporarily
+set the HTTP proxy to `8091` as well.
+
+## Updating
+
+All images use `:latest` and carry a Watchtower label. Without Watchtower:
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+Check a few pages on the vintage machine afterwards; a running container is
+not proof that browsing works.
+
+carl has no upstream image. GitHub Actions builds `cryanc/Dockerfile` and
+publishes `ghcr.io/tommiec/cryanc-carl:latest` whenever `cryanc/` changes. To
+build it yourself, run `docker build -t ghcr.io/tommiec/cryanc-carl:latest cryanc`.
+In a fork, the workflow publishes under your own account: make the GHCR package
+public and change the image name in `compose.yaml`.
 
 ## Credits
 
-This repository is a Docker Compose wrapper. All the actual proxy, browser, and DNS
-work is done by upstream projects — credits and thanks go to their authors and
-contributors:
+This repository only wraps upstream projects; thanks to their authors.
 
-| Project | Author / maintainer | Repository / image | License note |
-|---------|---------------------|--------------------|--------------|
+| Project | Author | Source | License |
+| --- | --- | --- | --- |
 | Macproxy Classic | rdmark | <https://github.com/rdmark/macproxy_classic> | BSD-3-Clause |
-| WebOne | WebOne Development Team | <https://github.com/atauenis/webone> | WebOne custom permissive license; notify users about traffic changes/security implications |
-| WebOne Docker image | u306060 / way5 | `u306060/webone`, <https://github.com/way5/docker-webone> | Docker image packaging for WebOne |
-| Crypto Ancienne (`carl`) | Cameron Kaiser | <https://github.com/classilla/cryanc> | Upstream repository does not publish standard license metadata; review upstream terms before redistributing modified builds |
-| HaGeZi DNS blocklists | hagezi | <https://github.com/hagezi/dns-blocklists> | GPL-3.0 |
+| WebOne | WebOne Development Team | <https://github.com/atauenis/webone> | WebOne permissive license |
+| WebOne Docker image | u306060 / way5 | <https://github.com/way5/docker-webone> | Image packaging |
+| Crypto Ancienne | Cameron Kaiser | <https://github.com/classilla/cryanc> | No standard license metadata; check upstream before redistributing modified builds |
 
-The MIT license in this repository applies to this wrapper's compose files,
-Dockerfiles, and documentation. It does not relicense upstream software or container
-images.
+The MIT license covers this repository's compose file, Dockerfile, and
+documentation, not the upstream software or images.
 
 ## AI usage
 

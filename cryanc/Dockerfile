@@ -6,7 +6,7 @@
 # super-server.
 
 # --- build: compile carl ---
-FROM alpine:3.20 AS build
+FROM alpine:3.22 AS build
 ARG CRYANC_REF=main
 RUN apk add --no-cache git gcc musl-dev
 RUN git clone https://github.com/classilla/cryanc.git /src
@@ -15,7 +15,7 @@ RUN git checkout "$CRYANC_REF"
 RUN gcc -O3 -o carl carl.c
 
 # --- runtime ---
-FROM alpine:3.20
+FROM alpine:3.22
 # netcat-openbsd: provides nc with -z flag (BusyBox nc does not support it).
 RUN apk add --no-cache socat netcat-openbsd \
     && addgroup -S carl \
