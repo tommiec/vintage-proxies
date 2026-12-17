@@ -7,8 +7,22 @@ the modern web. Built for an iMac G3 running Mac OS X Tiger.
 
 ![Aquafox on the iMac G3 loading Wikipedia via Macproxy](assets/screenshot.jpg)
 
-The proxies have no authentication: keep them on your LAN. Do not use a vintage
-machine for banking or other sensitive logins.
+> [!WARNING]
+> **Isolate both the proxies and the vintage machine with your firewall.** The
+> proxies have no authentication, and the vintage machine runs an operating
+> system without security updates.
+>
+> - **Only the vintage machine may use the proxies.** Block the proxy ports from
+>   every other network, VPN included. Whoever can use a proxy reaches, through
+>   it, everything the Docker host can reach: its admin pages, your router.
+> - **Never expose the proxies to the internet.** No port forwards.
+> - **Put the vintage machine in its own network,** such as an IoT VLAN, with no
+>   access to your other networks and preferably no direct internet access, so
+>   all its web traffic goes through the proxies.
+> - **A router cannot filter traffic within one subnet:** other devices in the
+>   Docker host's own network can always reach the proxies.
+> - **No banking or other sensitive logins.** Macproxy sends the first request
+>   to a site unencrypted, and WebOne sees all HTTPS in plain text.
 
 ## The three proxies
 
