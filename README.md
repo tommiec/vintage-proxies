@@ -54,23 +54,42 @@ own modern TLS connection to the website.
   traffic in plain text, and whoever obtains its CA key can impersonate any
   website to your vintage machine. Pages are heavier and slower than through
   Macproxy.
-- **Keep the CA:** WebOne stores it in `/etc/webone` inside the container, so
-  recreating the container (any image update) creates a new CA that every
-  browser must import again. To keep it, copy it out once, make the key
-  readable for the container user, and mount both files back read-only:
+- **Keep the CA:** WebOne generates its CA in `/etc/webone` inside the
+  container. Without persistence, every recreation of the container (each
+  image update) creates a new CA that every browser must import again. Persist
+  it on the host in one of two ways:
 
-  ```sh
-  mkdir webone
-  docker cp webone:/etc/webone/ssl.crt webone/ssl.crt
-  docker cp webone:/etc/webone/ssl.key webone/ssl.key
-  sudo chown "$(docker exec webone id -u)" webone/ssl.key
-  ```
+  - **Recommended: mount only the CA files.** The rest of `/etc/webone` stays
+    from the image, so configuration updates still arrive. Copy the CA out of
+    the running container once, then mount both files back read-only:
 
-  ```yaml
-      volumes:
-        - ./webone/ssl.crt:/etc/webone/ssl.crt:ro
-        - ./webone/ssl.key:/etc/webone/ssl.key:ro
-  ```
+    ```sh
+    mkdir webone
+    docker cp webone:/etc/webone/ssl.crt webone/ssl.crt
+    docker cp webone:/etc/webone/ssl.key webone/ssl.key
+    sudo chown "$(docker exec webone id -u)" webone/ssl.key
+    sudo chmod 600 webone/ssl.key
+    ```
+
+    ```yaml
+        volumes:
+          - ./webone/ssl.crt:/etc/webone/ssl.crt:ro
+          - ./webone/ssl.key:/etc/webone/ssl.key:ro
+    ```
+
+    If a file is missing at startup, Docker creates a directory in its place
+    and WebOne fails to start.
+
+  - **Simplest: a named volume for the whole folder,** `webone:/etc/webone`
+    plus a top-level `volumes: {webone: {}}`. Docker fills it from the image on
+    the first start and the CA stays in it, with no copy step. The drawback:
+    the configuration stays at the version of that first start, and later
+    image updates to it only arrive after you remove the volume, which also
+    discards the CA.
+
+  Keep a private backup of the key and never commit it (`webone/` is in
+  `.gitignore`): whoever has it can issue certificates your vintage browsers
+  trust.
 
 ### [Crypto Ancienne (`carl`)](https://github.com/classilla/cryanc), port `8767`: TLS for Mac OS 9
 
