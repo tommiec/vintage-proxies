@@ -17,10 +17,12 @@ services:
     container_name: webone
     restart: unless-stopped
     ports:
-      - "8091:8080"
+      - "8091:8091"
     environment:
       - TZ=${TZ:-Europe/Brussels}
-      - SERVICE_PORT=8080
+      # Must equal the published port: WebOne serves its own pages, such as
+      # /WebOneCA.crt, only when the Host header port matches this one.
+      - SERVICE_PORT=8091
       - CONFIG_PATH=/etc/webone/webone.conf
       # The address the vintage browser uses to reach this host.
       - PROXY_HOSTNAME=${PROXY_HOSTNAME:?set PROXY_HOSTNAME in .env}
