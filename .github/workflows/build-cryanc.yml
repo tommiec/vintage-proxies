@@ -29,3 +29,22 @@ jobs:
           tags: ghcr.io/${{ github.repository_owner }}/cryanc-carl:latest
           build-args: |
             CRYANC_REF=main
+          # Eén versie per build, zonder bijlagen (provenance, SBOM): zo kan
+          # de opruimstap hieronder nooit een deel van :latest wissen.
+          provenance: false
+          sbom: false
+
+  # Alleen de 5 nieuwste versies bewaren; :latest is altijd de nieuwste.
+  # Faalt dit met "403" of "Package not found": geef deze repo de rol Admin
+  # bij het pakket (Package settings → Manage Actions access).
+  cleanup:
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/delete-package-versions@v5
+        with:
+          package-name: cryanc-carl
+          package-type: container
+          min-versions-to-keep: 5
