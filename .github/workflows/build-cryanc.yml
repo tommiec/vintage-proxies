@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'cryanc/**'
+  # Wekelijks opnieuw bouwen: haalt de nieuwste cryanc-main en de
+  # beveiligingsupdates van alpine binnen.
+  schedule:
+    - cron: '45 1 * * 1'
   workflow_dispatch:
 
 jobs:
@@ -26,6 +30,7 @@ jobs:
         with:
           context: cryanc
           push: true
+          pull: true
           tags: ghcr.io/${{ github.repository_owner }}/cryanc-carl:latest
           build-args: |
             CRYANC_REF=main
